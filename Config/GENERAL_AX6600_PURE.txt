@@ -1,0 +1,26 @@
+# PURE 版增量配置：NIKKI（Mihomo 透明代理）及必要依赖
+# 代理插件会接管 DNS 与防火墙透明代理规则，同一固件只启用一个代理插件。
+
+CONFIG_PACKAGE_luci-app-nikki=y
+CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
+CONFIG_PACKAGE_nikki=y
+
+# NIKKI 的 mihomo 依赖由 mihomo-meta 提供，mihomo-alpha 与其冲突
+CONFIG_PACKAGE_mihomo-meta=y
+CONFIG_PACKAGE_mihomo-alpha=n
+
+# NIKKI 必备依赖：
+# yq（YAML 处理）、kmod-dummy（TUN/TPROXY 路由所需虚拟网卡）
+CONFIG_PACKAGE_yq=y
+CONFIG_PACKAGE_kmod-dummy=y
+
+# 以下依赖同时已在 GENERAL_AX6600.txt 中启用；在此显式固化，
+# 避免后续精简通用配置时误关 NIKKI 所需的运行环境。
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_firewall4=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_kmod-inet-diag=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-tun=y

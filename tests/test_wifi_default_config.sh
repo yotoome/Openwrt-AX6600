@@ -3,7 +3,7 @@
 # Regression Test: Verify Athena AX6600 WiFi default configuration injection
 # 1. Reproduce: Prove legacy sed replacement on mac80211.uc is a no-op under modern ucode
 # 2. Build-time: Verify Settings.sh generates compliant /etc/uci-defaults/99-default-wifi
-# 3. Runtime: Verify 99-default-wifi correctly configures tri-band radio0/1/2 (SSID, key, psk2, CN, disabled=0)
+# 3. Runtime: Verify 99-default-wifi correctly configures tri-band radio0/1/2 (SSID, key, psk2+ccmp, US, channels/widths/txpower, disabled=0)
 
 set -euo pipefail
 
@@ -53,7 +53,7 @@ cp "$MODERN_UC_FILE" "$TMP_DIR/mac80211.uc.orig"
 
 # 执行 Settings.sh 中历史原版的 sed 替换命令
 WRT_SSID="OWRT"
-WRT_WORD="12345678"
+WRT_WORD="Qwer02132132"
 sed -i "s/ssid='.*'/ssid='$WRT_SSID'/g" "$MODERN_UC_FILE"
 sed -i "s/key='.*'/key='$WRT_WORD'/g" "$MODERN_UC_FILE"
 
@@ -66,8 +66,8 @@ if grep -q "OWRT" "$MODERN_UC_FILE"; then
     echo "FAIL: Unexpected match for OWRT found in mac80211.uc!" >&2
     exit 1
 fi
-if grep -q "12345678" "$MODERN_UC_FILE"; then
-    echo "FAIL: Unexpected match for 12345678 found in mac80211.uc!" >&2
+if grep -q "Qwer02132132" "$MODERN_UC_FILE"; then
+    echo "FAIL: Unexpected match for Qwer02132132 found in mac80211.uc!" >&2
     exit 1
 fi
 echo "PASS: Confirmed reproduction: legacy sed replacement on modern mac80211.uc is 100% no-op (0 matches)."
@@ -186,7 +186,7 @@ touch "$MOCK_BUILD_TREE/.config"
 (
     cd "$MOCK_BUILD_TREE"
     export WRT_SSID="OWRT"
-    export WRT_WORD="12345678"
+    export WRT_WORD="Qwer02132132"
     export WRT_TARGET="QUALCOMMAX"
     export WRT_CONFIG="IPQ60XX-WIFI-YES"
     bash "$REPO_ROOT/Scripts/Settings.sh"
@@ -214,12 +214,12 @@ if ! grep -q "OWRT" "$TARGET_DEFAULT_SCRIPT"; then
     echo "FAIL: 99-default-wifi does not contain expected SSID OWRT!" >&2
     exit 1
 fi
-if ! grep -q "12345678" "$TARGET_DEFAULT_SCRIPT"; then
-    echo "FAIL: 99-default-wifi does not contain expected KEY 12345678!" >&2
+if ! grep -q "Qwer02132132" "$TARGET_DEFAULT_SCRIPT"; then
+    echo "FAIL: 99-default-wifi does not contain expected KEY Qwer02132132!" >&2
     exit 1
 fi
-if ! grep -q "psk2" "$TARGET_DEFAULT_SCRIPT"; then
-    echo "FAIL: 99-default-wifi does not contain psk2 encryption!" >&2
+if ! grep -Fq "psk2+ccmp" "$TARGET_DEFAULT_SCRIPT"; then
+    echo "FAIL: 99-default-wifi does not contain psk2+ccmp encryption!" >&2
     exit 1
 fi
 # 必须包含保留配置升级保护检查（阻止破坏既有无线配置）
@@ -398,39 +398,53 @@ if [ ! -f "$TMP_DIR/uci_log/uci_commit.log" ]; then
 fi
 
 SETS_LOG="$TMP_DIR/uci_log/uci_sets.log"
-# 验证 tri-band 3 个射频设备全部启用 disabled='0' 与 country='CN'
+
+assert_radio_setting() {
+    local radio="$1"
+    local option="$2"
+    local expected="$3"
+
+    if ! grep -qE "(wireless\.radio${radio}\.${option}=${expected}|wireless\.@wifi-device\[${radio}\]\.${option}=${expected})" "$SETS_LOG"; then
+        echo "FAIL: Radio ${radio} ${option} was not set to ${expected}!" >&2
+        cat "$SETS_LOG" >&2
+        exit 1
+    fi
+}
+
+# 验证 tri-band 3 个射频设备全部启用、国家码 US、推荐信道/带宽/发射功率
 for r in 0 1 2; do
-    if ! grep -qE "(wireless\.radio${r}\.disabled=0|wireless\.@wifi-device\[${r}\]\.disabled=0)" "$SETS_LOG"; then
-        echo "FAIL: Radio ${r} was not enabled (disabled=0)!" >&2
-        cat "$SETS_LOG" >&2
-        exit 1
-    fi
-    if ! grep -qE "(wireless\.radio${r}\.country=CN|wireless\.@wifi-device\[${r}\]\.country=CN)" "$SETS_LOG"; then
-        echo "FAIL: Radio ${r} country was not set to CN!" >&2
-        cat "$SETS_LOG" >&2
-        exit 1
-    fi
+    assert_radio_setting "$r" disabled 0
+    assert_radio_setting "$r" country US
+done
+assert_radio_setting 0 channel 11
+assert_radio_setting 0 htmode HE20
+assert_radio_setting 1 channel 44
+assert_radio_setting 1 htmode HE160
+assert_radio_setting 2 channel 149
+assert_radio_setting 2 htmode HE80
+for r in 0 1 2; do
+    assert_radio_setting "$r" txpower 24
 done
 
-# 验证 tri-band 3 个 AP 接口全部设置了 SSID=OWRT, encryption=psk2, key=12345678
+# 验证 tri-band 3 个 AP 接口全部设置了 SSID=OWRT, encryption=psk2+ccmp, key=Qwer02132132
 for r in 0 1 2; do
     if ! grep -qE "(wireless\.default_radio${r}\.ssid=OWRT|wireless\.@wifi-iface\[${r}\]\.ssid=OWRT)" "$SETS_LOG"; then
         echo "FAIL: Radio interface ${r} SSID was not set to OWRT!" >&2
         cat "$SETS_LOG" >&2
         exit 1
     fi
-    if ! grep -qE "(wireless\.default_radio${r}\.encryption=psk2|wireless\.@wifi-iface\[${r}\]\.encryption=psk2)" "$SETS_LOG"; then
-        echo "FAIL: Radio interface ${r} encryption was not set to psk2!" >&2
+    if ! grep -qE "(wireless\.default_radio${r}\.encryption=psk2\+ccmp|wireless\.@wifi-iface\[${r}\]\.encryption=psk2\+ccmp)" "$SETS_LOG"; then
+        echo "FAIL: Radio interface ${r} encryption was not set to psk2+ccmp!" >&2
         cat "$SETS_LOG" >&2
         exit 1
     fi
-    if ! grep -qE "(wireless\.default_radio${r}\.key=12345678|wireless\.@wifi-iface\[${r}\]\.key=12345678)" "$SETS_LOG"; then
-        echo "FAIL: Radio interface ${r} key was not set to 12345678!" >&2
+    if ! grep -qE "(wireless\.default_radio${r}\.key=Qwer02132132|wireless\.@wifi-iface\[${r}\]\.key=Qwer02132132)" "$SETS_LOG"; then
+        echo "FAIL: Radio interface ${r} key was not set to Qwer02132132!" >&2
         cat "$SETS_LOG" >&2
         exit 1
     fi
 done
-echo "PASS: Runtime simulation verified fresh boot tri-band radio0/1/2 fully initialized with disabled=0, CN, OWRT, psk2, 12345678."
+echo "PASS: Runtime simulation verified fresh boot tri-band radio0/1/2 fully initialized with US, recommended channels/widths/txpower, OWRT, psk2+ccmp, Qwer02132132."
 
 # -----------------------------------------------------------------------------
 # 4b. 保留配置升级场景：验证已有自定义配置时 99-default-wifi 零修改绝对保护
@@ -730,8 +744,8 @@ if [ "$PARSED_KEY" != "$SPECIAL_KEY" ]; then
 fi
 
 # 验证 mac80211.uc 模板特殊字符转义正确性（无 sed 报错，无 & 误展开，单引号合法转义）
-if ! grep -q "encryption: 'psk2'" "$SPECIAL_UC_DIR/mac80211.uc"; then
-    echo "FAIL: mac80211.uc encryption was not updated to psk2 with special characters!" >&2
+if ! grep -Fq "encryption: 'psk2+ccmp'" "$SPECIAL_UC_DIR/mac80211.uc"; then
+    echo "FAIL: mac80211.uc encryption was not updated to psk2+ccmp with special characters!" >&2
     cat "$SPECIAL_UC_DIR/mac80211.uc" >&2
     exit 1
 fi
@@ -747,8 +761,8 @@ if ! grep -Fq "ssid: 'Athena/Home&5G\'Pro \$var'" "$SPECIAL_UC_DIR/mac80211.uc";
 fi
 
 # 验证 mac80211.sh 模板特殊字符转义正确性
-if ! grep -q "option encryption 'psk2'" "$SPECIAL_UC_DIR/mac80211.sh"; then
-    echo "FAIL: mac80211.sh encryption was not updated to psk2 with special characters!" >&2
+if ! grep -Fq "option encryption 'psk2+ccmp'" "$SPECIAL_UC_DIR/mac80211.sh"; then
+    echo "FAIL: mac80211.sh encryption was not updated to psk2+ccmp with special characters!" >&2
     cat "$SPECIAL_UC_DIR/mac80211.sh" >&2
     exit 1
 fi
@@ -1134,8 +1148,8 @@ if ! grep -q "ssid: 'Athena_Modern_WiFi'" "$UC_DIR/mac80211.uc"; then
     cat "$UC_DIR/mac80211.uc" >&2
     exit 1
 fi
-if ! grep -q "encryption: 'psk2'" "$UC_DIR/mac80211.uc"; then
-    echo "FAIL: mac80211.uc encryption was not updated to psk2!" >&2
+if ! grep -Fq "encryption: 'psk2+ccmp'" "$UC_DIR/mac80211.uc"; then
+    echo "FAIL: mac80211.uc encryption was not updated to psk2+ccmp!" >&2
     cat "$UC_DIR/mac80211.uc" >&2
     exit 1
 fi
@@ -1151,8 +1165,8 @@ if ! grep -q "option ssid 'Athena_Modern_WiFi'" "$UC_DIR/mac80211.sh"; then
     cat "$UC_DIR/mac80211.sh" >&2
     exit 1
 fi
-if ! grep -q "option encryption 'psk2'" "$UC_DIR/mac80211.sh"; then
-    echo "FAIL: mac80211.sh encryption was not updated to psk2!" >&2
+if ! grep -Fq "option encryption 'psk2+ccmp'" "$UC_DIR/mac80211.sh"; then
+    echo "FAIL: mac80211.sh encryption was not updated to psk2+ccmp!" >&2
     cat "$UC_DIR/mac80211.sh" >&2
     exit 1
 fi
@@ -1166,8 +1180,8 @@ if ! grep -q "option disabled '0'" "$UC_DIR/mac80211.sh"; then
     cat "$UC_DIR/mac80211.sh" >&2
     exit 1
 fi
-if ! grep -q "option country 'CN'" "$UC_DIR/mac80211.sh"; then
-    echo "FAIL: mac80211.sh country was not set to CN!" >&2
+if ! grep -q "option country 'US'" "$UC_DIR/mac80211.sh"; then
+    echo "FAIL: mac80211.sh country was not set to US!" >&2
     cat "$UC_DIR/mac80211.sh" >&2
     exit 1
 fi
@@ -1235,8 +1249,8 @@ if ! grep -q "option ssid 'Upstream_Athena_WiFi'" "$UPSTREAM_UC_DIR/mac80211.sh"
     cat "$UPSTREAM_UC_DIR/mac80211.sh" >&2
     exit 1
 fi
-if ! grep -q "option encryption 'psk2'" "$UPSTREAM_UC_DIR/mac80211.sh"; then
-    echo "FAIL: Unquoted mac80211.sh encryption was not updated to psk2!" >&2
+if ! grep -Fq "option encryption 'psk2+ccmp'" "$UPSTREAM_UC_DIR/mac80211.sh"; then
+    echo "FAIL: Unquoted mac80211.sh encryption was not updated to psk2+ccmp!" >&2
     cat "$UPSTREAM_UC_DIR/mac80211.sh" >&2
     exit 1
 fi
@@ -1250,8 +1264,8 @@ if ! grep -q "option disabled '0'" "$UPSTREAM_UC_DIR/mac80211.sh"; then
     cat "$UPSTREAM_UC_DIR/mac80211.sh" >&2
     exit 1
 fi
-if ! grep -q "option country 'CN'" "$UPSTREAM_UC_DIR/mac80211.sh"; then
-    echo "FAIL: Unquoted mac80211.sh country was not set to CN!" >&2
+if ! grep -q "option country 'US'" "$UPSTREAM_UC_DIR/mac80211.sh"; then
+    echo "FAIL: Unquoted mac80211.sh country was not set to US!" >&2
     cat "$UPSTREAM_UC_DIR/mac80211.sh" >&2
     exit 1
 fi
@@ -1262,8 +1276,8 @@ if ! grep -q "ssid: 'Upstream_Athena_WiFi'" "$UPSTREAM_UC_DIR/mac80211.uc"; then
     cat "$UPSTREAM_UC_DIR/mac80211.uc" >&2
     exit 1
 fi
-if ! grep -q "encryption: 'psk2'" "$UPSTREAM_UC_DIR/mac80211.uc"; then
-    echo "FAIL: Double-quoted mac80211.uc encryption was not updated to psk2!" >&2
+if ! grep -Fq "encryption: 'psk2+ccmp'" "$UPSTREAM_UC_DIR/mac80211.uc"; then
+    echo "FAIL: Double-quoted mac80211.uc encryption was not updated to psk2+ccmp!" >&2
     cat "$UPSTREAM_UC_DIR/mac80211.uc" >&2
     exit 1
 fi
@@ -1535,7 +1549,7 @@ for patched_file in "$HDP_PKG_DIR/https-dns-proxy.config" "$HDP_FEEDS_DIR/https-
 done
 echo "PASS: Source-level native patching verified: https-dns-proxy.config and https-dns-proxy.conf are replaced with clean standby templates."
 
-# 11g: 环境变量空值防御验证：WRT_IP 与 WRT_NAME 为空时绝不清空 config_generate 与 flash.js 默认配置
+# 11g: 环境变量空值防御验证：WRT_IP 与 WRT_NAME 为空时回落默认 IP 10.0.0.1，且保留默认 hostname
 echo "--- Test 11g: Verify Settings.sh empty variable defense for WRT_IP and WRT_NAME ---"
 MOCK_BUILD_TREE_EMPTY="$TMP_DIR/mock_wrt_empty_vars"
 mkdir -p "$MOCK_BUILD_TREE_EMPTY/package/base-files/files/bin"
@@ -1561,8 +1575,8 @@ EOF
 )
 
 GEN_CONTENT=$(cat "$MOCK_BUILD_TREE_EMPTY/package/base-files/files/bin/config_generate")
-if ! echo "$GEN_CONTENT" | grep -q "192\.168\.1\.1"; then
-    echo "FAIL: Empty WRT_IP wiped default IP in config_generate!" >&2
+if ! echo "$GEN_CONTENT" | grep -q "10\.0\.0\.1"; then
+    echo "FAIL: Empty WRT_IP did not fall back to 10.0.0.1 in config_generate!" >&2
     echo "$GEN_CONTENT" >&2
     exit 1
 fi
@@ -1572,12 +1586,12 @@ if ! echo "$GEN_CONTENT" | grep -q "hostname='OpenWrt'"; then
     exit 1
 fi
 FLASH_CONTENT=$(cat "$MOCK_BUILD_TREE_EMPTY/feeds/luci/modules/luci-mod-system/flash.js")
-if ! echo "$FLASH_CONTENT" | grep -q "192\.168\.1\.1"; then
-    echo "FAIL: Empty WRT_IP wiped default IP in flash.js!" >&2
+if ! echo "$FLASH_CONTENT" | grep -q "10\.0\.0\.1"; then
+    echo "FAIL: Empty WRT_IP did not fall back to 10.0.0.1 in flash.js!" >&2
     echo "$FLASH_CONTENT" >&2
     exit 1
 fi
-echo "PASS: Empty variable defense verified: default IP and hostname preserved in config_generate and flash.js when variables are empty."
+echo "PASS: Empty variable defense verified: default IP 10.0.0.1 and hostname preserved in config_generate and flash.js when variables are empty."
 
 # 11h: WRT_IP 与 WRT_NAME 特殊字符转义防御验证
 echo "--- Test 11h: Verify Settings.sh special characters defense for WRT_NAME (&, /, spaces) and custom WRT_IP ---"

@@ -25,13 +25,17 @@ escape_sed() {
 #移除luci-app-attendedsysupgrade
 apply_sed_to_matches "./feeds/luci/collections/" "Makefile" "/attendedsysupgrade/d"
 
-#修改默认主题
-#sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" $(find ./feeds/luci/collections/ -type f -name "Makefile")
-#sed -i "s/luci-theme-.*$/luci-theme-bootstrap/g" $(find ./feeds/luci/collections/ -type f -name "Makefile")
+# 默认主题：MaoFan（猫点饭）
+# 修改 luci-base 的出厂配置模板，并配合下方 98-default-luci-theme 在首次启动/升级后激活。
+LUCI_DEFAULT_CONFIG="./feeds/luci/modules/luci-base/root/etc/config/luci"
+if [ -f "$LUCI_DEFAULT_CONFIG" ]; then
+	sed -i "s#/luci-static/bootstrap#/luci-static/maofan#g" "$LUCI_DEFAULT_CONFIG"
+fi
 
 #修改immortalwrt.lan关联IP
-if [ -n "$WRT_IP" ]; then
-	SAFE_WRT_IP=$(escape_sed "$WRT_IP")
+TARGET_IP="${WRT_IP:-10.0.0.1}"
+if [ -n "$TARGET_IP" ]; then
+	SAFE_WRT_IP=$(escape_sed "$TARGET_IP")
 	apply_sed_to_matches "./feeds/luci/modules/luci-mod-system/" "flash.js" "s/192\\.168\\.[0-9]*\\.[0-9]*/$SAFE_WRT_IP/g"
 fi
 #添加编译日期标识
@@ -43,7 +47,7 @@ apply_sed_to_matches "./feeds/luci/modules/luci-mod-status/" "10_system.js" "s/(
 # 2. 注入 uci-defaults 脚本 (99-default-wifi)，仅在全新刷机/无既有配置时生效，保留配置升级绝不破坏用户既有配置
 # =========================================================
 TARGET_SSID="${WRT_SSID:-OWRT}"
-TARGET_WORD="${WRT_WORD:-12345678}"
+TARGET_WORD="${WRT_WORD:-Qwer02132132}"
 
 escape_ucode_str() {
 	local str="$1"
@@ -72,15 +76,15 @@ patch_wifi_template() {
 		safe_ssid=$(escape_sed "$(escape_ucode_str "$TARGET_SSID")")
 		safe_key=$(escape_sed "$(escape_ucode_str "$TARGET_WORD")")
 		sed -i "s/ssid: ['\"][^'\"]*['\"]/ssid: '$safe_ssid'/g" "$TPL" 2>/dev/null || true
-		sed -i "s/encryption: ['\"]none['\"]/encryption: 'psk2',\n\t\tkey: '$safe_key'/g" "$TPL" 2>/dev/null || true
-		sed -i "s/disabled:[[:space:]]*1/disabled: 0,\n\t\tcountry: 'CN'/g" "$TPL" 2>/dev/null || true
+		sed -i "s/encryption: ['\"]none['\"]/encryption: 'psk2+ccmp',\n\t\tkey: '$safe_key'/g" "$TPL" 2>/dev/null || true
+		sed -i "s/disabled:[[:space:]]*1/disabled: 0,\n\t\tcountry: 'US'/g" "$TPL" 2>/dev/null || true
 	elif [[ "$TPL" == *".sh" ]]; then
 		local safe_ssid safe_key
 		safe_ssid=$(escape_sed "$(escape_sh_uci_str "$TARGET_SSID")")
 		safe_key=$(escape_sed "$(escape_sh_uci_str "$TARGET_WORD")")
-		sed -i "s/option disabled ['\"]\?1['\"]\?/option disabled '0'\n\t\toption country 'CN'/g" "$TPL" 2>/dev/null || true
+		sed -i "s/option disabled ['\"]\?1['\"]\?/option disabled '0'\n\t\toption country 'US'/g" "$TPL" 2>/dev/null || true
 		sed -i "s/option ssid ['\"]\?[^'\"]*['\"]\?/option ssid $safe_ssid/g" "$TPL" 2>/dev/null || true
-		sed -i "s/option encryption ['\"]\?none['\"]\?/option encryption 'psk2'\n\t\toption key $safe_key/g" "$TPL" 2>/dev/null || true
+		sed -i "s/option encryption ['\"]\?none['\"]\?/option encryption 'psk2+ccmp'\n\t\toption key $safe_key/g" "$TPL" 2>/dev/null || true
 	fi
 }
 
@@ -119,7 +123,7 @@ fi
 
 # 检查是否为保留配置升级 (sysupgrade) 或系统已存在既有无线配置：
 # 在保留配置升级场景下，/etc/config/wireless 会在系统启动前被 sysupgrade 备份还原。
-# 出厂默认值（OWRT / 12345678）仅供全新刷机或恢复出厂设置（无既有无线配置）首次使用，
+# 出厂默认值（OWRT / Qwer02132132）仅供全新刷机或恢复出厂设置（无既有无线配置）首次使用，
 # 严禁篡改或覆盖用户的自定义 SSID、密码、加密协议及射频参数！
 if [ -s "$SYS_PREFIX/etc/config/wireless" ] || [ -f "$SYS_PREFIX/etc/config/wireless" ]; then
 	exit 0
@@ -145,33 +149,56 @@ UCI_CMD="uci"
 if [ -n "$SYS_PREFIX" ]; then
 	UCI_CMD="uci -c $SYS_PREFIX/etc/config"
 fi
-# 配置三频物理射频设备 (radio0/1/2): 启用并设置国家码 CN
+# AX6600 三频推荐参数（与 README 保持一致）：
+# radio0=2.4G: 信道 11 / HE20；radio1=5.2G: 信道 44 / HE160；radio2=5.8G: 信道 149 / HE80
+WIFI_COUNTRY="US"
+WIFI_TX_POWER="24"
+WIFI_ENCRYPTION="psk2+ccmp"
+
+apply_radio_profile() {
+	local section="$1"
+	local idx="$2"
+	local channel htmode
+
+	case "$idx" in
+		0) channel='11'; htmode='HE20' ;;
+		1) channel='44'; htmode='HE160' ;;
+		2) channel='149'; htmode='HE80' ;;
+		*) return 0 ;;
+	esac
+
+	$UCI_CMD -q set "wireless.${section}.disabled=0"
+	$UCI_CMD -q set "wireless.${section}.country=${WIFI_COUNTRY}"
+	$UCI_CMD -q set "wireless.${section}.channel=${channel}"
+	$UCI_CMD -q set "wireless.${section}.htmode=${htmode}"
+	$UCI_CMD -q set "wireless.${section}.txpower=${WIFI_TX_POWER}"
+}
+
+# 配置三频物理射频设备：启用、国家码 US、推荐信道/带宽与 24 dBm
 dev_idx=0
 while $UCI_CMD -q get wireless.@wifi-device[$dev_idx] >/dev/null; do
-	$UCI_CMD -q set wireless.@wifi-device[$dev_idx].disabled='0'
-	$UCI_CMD -q set wireless.@wifi-device[$dev_idx].country='CN'
+	apply_radio_profile "@wifi-device[$dev_idx]" "$dev_idx"
 	dev_idx=$((dev_idx + 1))
 done
 
-# 配置三频无线 AP 接口 (radio0/1/2): SSID、WPA2-PSK 加密与密码
+# 配置无线 AP 接口：SSID、WPA2-PSK（CCMP）与统一密码
 iface_idx=0
 while $UCI_CMD -q get wireless.@wifi-iface[$iface_idx] >/dev/null; do
-	$UCI_CMD -q set wireless.@wifi-iface[$iface_idx].ssid="$SSID"
-	$UCI_CMD -q set wireless.@wifi-iface[$iface_idx].encryption='psk2'
-	$UCI_CMD -q set wireless.@wifi-iface[$iface_idx].key="$KEY"
+	$UCI_CMD -q set "wireless.@wifi-iface[$iface_idx].ssid=${SSID}"
+	$UCI_CMD -q set "wireless.@wifi-iface[$iface_idx].encryption=${WIFI_ENCRYPTION}"
+	$UCI_CMD -q set "wireless.@wifi-iface[$iface_idx].key=${KEY}"
 	iface_idx=$((iface_idx + 1))
 done
 
-# 兼容命名接口段配置 (default_radio0/1/2)
+# 兼容命名段配置 (radio0/1/2 与 default_radio0/1/2)
 for r in 0 1 2; do
 	if $UCI_CMD -q get wireless.radio${r} >/dev/null; then
-		$UCI_CMD -q set wireless.radio${r}.disabled='0'
-		$UCI_CMD -q set wireless.radio${r}.country='CN'
+		apply_radio_profile "radio${r}" "$r"
 	fi
 	if $UCI_CMD -q get wireless.default_radio${r} >/dev/null; then
-		$UCI_CMD -q set wireless.default_radio${r}.ssid="$SSID"
-		$UCI_CMD -q set wireless.default_radio${r}.encryption='psk2'
-		$UCI_CMD -q set wireless.default_radio${r}.key="$KEY"
+		$UCI_CMD -q set "wireless.default_radio${r}.ssid=${SSID}"
+		$UCI_CMD -q set "wireless.default_radio${r}.encryption=${WIFI_ENCRYPTION}"
+		$UCI_CMD -q set "wireless.default_radio${r}.key=${KEY}"
 	fi
 done
 
@@ -180,6 +207,36 @@ exit 0
 EOF_WIFI_BODY
 
 chmod +x "$DEFAULT_WIFI_SCRIPT"
+
+# =========================================================
+# LuCI 默认主题激活：将 MaoFan 设为默认主题
+# 1. 修改 luci-base 默认配置模板，保证全新刷机首次启动即为 MaoFan
+# 2. 注入 uci-defaults 脚本，兼容保留配置升级场景（主题包自身脚本只注册、不主动切换）
+# =========================================================
+DEFAULT_THEME_SCRIPT="$WIFI_DEFAULTS_DIR/98-default-luci-theme"
+cat << 'EOF_THEME' > "$DEFAULT_THEME_SCRIPT"
+#!/bin/sh
+# 98-default-luci-theme: activate MaoFan as the default LuCI theme
+
+SYS_PREFIX="${IPKG_INSTROOT:-${SIM_ROOT:-}}"
+
+# 构建 rootfs 阶段尚未生成最终 /etc/config/luci，退出 1 保留脚本到目标机首次启动执行。
+if [ -n "$IPKG_INSTROOT" ]; then
+	exit 1
+fi
+
+UCI_CMD="uci"
+if [ -n "$SYS_PREFIX" ]; then
+	UCI_CMD="uci -c $SYS_PREFIX/etc/config"
+fi
+
+$UCI_CMD -q set luci.themes.Maofan='/luci-static/maofan'
+$UCI_CMD -q set luci.main.mediaurlbase='/luci-static/maofan'
+$UCI_CMD commit luci
+
+exit 0
+EOF_THEME
+chmod +x "$DEFAULT_THEME_SCRIPT"
 
 # =========================================================
 # 闪存寿命与存储保护：合规初始化每周 fstrim 定时调度 (防止高频 Docker 磨损 eMMC)
@@ -407,8 +464,8 @@ chmod 644 "$CUSTOM_KEEP_FILE"
 CFG_FILE="./package/base-files/files/bin/config_generate"
 if [ -f "$CFG_FILE" ]; then
 	#修改默认IP地址
-	if [ -n "$WRT_IP" ]; then
-		SAFE_WRT_IP=$(escape_sed "$WRT_IP")
+	if [ -n "$TARGET_IP" ]; then
+		SAFE_WRT_IP=$(escape_sed "$TARGET_IP")
 		sed -i "s/192\.168\.[0-9]*\.[0-9]*/$SAFE_WRT_IP/g" "$CFG_FILE"
 	fi
 	#修改默认主机名
@@ -421,8 +478,6 @@ fi
 #配置文件修改
 echo "CONFIG_PACKAGE_luci=y" >> ./.config
 echo "CONFIG_LUCI_LANG_zh_Hans=y" >> ./.config
-#echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y" >> ./.config
-#echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y" >> ./.config
 
 #手动调整的插件
 if [ -n "$WRT_PACKAGE" ]; then

@@ -40,8 +40,17 @@ UPDATE_PACKAGE() {
 
 	# 处理克隆的仓库
 	if [[ "$PKG_SPECIAL" == "pkg" ]]; then
-		find "./$REPO_NAME"/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune -exec cp -rf {} ./ \;
+		# 先提取到临时目录，再删除仓库。这样即使仓库名与待提取的包目录同名
+		# （例如 luci-theme-maofan），也不会把目标包目录嵌套进源仓库后被一起删除。
+		local EXTRACT_DIR="./.pkg-extract-${PKG_NAME}-$$"
+		rm -rf "$EXTRACT_DIR"
+		mkdir -p "$EXTRACT_DIR"
+		find "./$REPO_NAME"/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune -exec cp -rf {} "$EXTRACT_DIR/" \;
 		rm -rf "./$REPO_NAME/"
+		if [ -n "$(ls -A "$EXTRACT_DIR" 2>/dev/null)" ]; then
+			cp -rf "$EXTRACT_DIR"/* ./
+		fi
+		rm -rf "$EXTRACT_DIR"
 	elif [[ "$PKG_SPECIAL" == "name" ]]; then
 		mv -f "$REPO_NAME" "$PKG_NAME"
 	fi
@@ -60,8 +69,16 @@ UPDATE_PACKAGE() {
 
 #UPDATE_PACKAGE "homeproxy" "ones20250/homeproxy" "master"
 #UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
-#UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
-if [[ "${WRT_PROFILE^^}" == "PLUS" ]]; then
+
+# MaoFan（猫点饭）主题与家庭网络仪表盘：PURE / PLUS 共用
+# 仓库的包位于 packages/ 子目录，使用 pkg 模式提取全部 maofan 相关子包。
+UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main" "pkg"
+
+if [[ "${WRT_PROFILE^^}" == "PURE" ]]; then
+	# NIKKI（Mihomo 透明代理）：整仓克隆后可同时提供
+	# nikki、luci-app-nikki、mihomo-meta、中文翻译等子包。
+	UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
+elif [[ "${WRT_PROFILE^^}" == "PLUS" ]]; then
 	# LuCI 入口随 "pkg" 通配一并提取，依赖包（xray、sing-box、geodata 等）
 	# 由 passwall_packages feed 提供，避免同名包双重定义。
 	UPDATE_PACKAGE "openclash" "vernesong/OpenClash" "master" "pkg"

@@ -292,6 +292,25 @@ if ! grep -q "Qualcomm PPE QCA8081 时钟修复逻辑与分频补丁校验通过
 fi
 echo "PASS: Target tree PPE driver with clock fix succeeded (exit code 0)."
 
+# PURE 版 NIKKI 插件与依赖：后续 PURE 断言用例需提供完整声明
+cat >> "$TMP_DIR/.config" <<'EOF'
+CONFIG_PACKAGE_luci-base=y
+CONFIG_PACKAGE_luci-app-nikki=y
+CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
+CONFIG_PACKAGE_nikki=y
+CONFIG_PACKAGE_mihomo-meta=y
+CONFIG_PACKAGE_yq=y
+CONFIG_PACKAGE_kmod-dummy=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_firewall4=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_kmod-inet-diag=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-tun=y
+EOF
+
 # 10. PURE 模式下真实构建环境缺失 PPE 驱动检测：严格拦截（确保断言不因 Profile 隔离失效）
 echo "--- Case: PURE profile target tree missing Qualcomm PPE driver ---"
 rm -f "$TMP_DIR/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c"
@@ -327,6 +346,26 @@ if ! grep -q "Qualcomm PPE QCA8081 时钟修复逻辑与分频补丁校验通过
     exit 1
 fi
 echo "PASS: PURE profile target tree PPE driver with clock fix succeeded (exit code 0)."
+
+# 11b. PURE 模式下 NIKKI 依赖被静默丢弃检测：严格拦截
+echo "--- Case: PURE profile NIKKI dependency silently dropped ---"
+cp "$TMP_DIR/.config" "$TMP_DIR/.config.with_nikki"
+grep -v '^CONFIG_PACKAGE_kmod-dummy=y$' "$TMP_DIR/.config.with_nikki" > "$TMP_DIR/.config"
+set +e
+"$BASH_BIN" "$TEST_SCRIPT" "$TMP_DIR/.config" "PURE" > "$TMP_DIR/output.log" 2>&1
+ACTUAL_EXIT=$?
+set -e
+mv -f "$TMP_DIR/.config.with_nikki" "$TMP_DIR/.config"
+if [ "$ACTUAL_EXIT" -ne 1 ]; then
+    echo "FAIL: PURE profile missing NIKKI dependency expected exit 1, but got $ACTUAL_EXIT" >&2
+    cat "$TMP_DIR/output.log" >&2
+    exit 1
+fi
+if ! grep -q "PURE NIKKI 组件 kmod-dummy 未入选" "$TMP_DIR/output.log"; then
+    echo "FAIL: Error message did not report missing NIKKI dependency: $(cat "$TMP_DIR/output.log")" >&2
+    exit 1
+fi
+echo "PASS: PURE profile NIKKI dependency drop strictly failed (exit code 1)."
 rm -rf "$TMP_DIR/target"
 
 # -----------------------------------------------------------------------------
