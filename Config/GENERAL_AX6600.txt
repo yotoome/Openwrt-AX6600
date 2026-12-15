@@ -3,18 +3,14 @@
 #增加插件
 CONFIG_PACKAGE_luci-app-autoreboot=y
 CONFIG_PACKAGE_luci-app-netspeedtest=n
-CONFIG_PACKAGE_luci-app-samba4=y
 #CONFIG_PACKAGE_luci-app-sqm=y
 CONFIG_PACKAGE_luci-app-sentinel=y
-CONFIG_PACKAGE_luci-app-arpbind=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_firewall4=y
 CONFIG_PACKAGE_fullconenat-sonic=y
 CONFIG_PACKAGE_luci-app-fullconenat-sonic=y
 
-# DoH 加密 DNS 代理（待命模式：默认禁用，由用户在后台按需开启）
-CONFIG_PACKAGE_https-dns-proxy=y
-CONFIG_PACKAGE_luci-app-https-dns-proxy=y
+# HTTPS 根证书（NIKKI 下载订阅、curl 等使用）
 CONFIG_PACKAGE_ca-bundle=y
 
 CONFIG_PACKAGE_kmod-nf-ipt=n

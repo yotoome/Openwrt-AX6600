@@ -69,7 +69,7 @@ CONFIG_PACKAGE_adguardhome=y
 CONFIG_PACKAGE_luci-app-partexp=y
 CONFIG_PACKAGE_luci-app-wolultra=y
 
-# 实用工具（来自官方 feeds；samba4 文件共享已在通用配置 GENERAL_AX6600.txt 中启用）
+# 实用工具（来自官方 feeds）
 # 终端（网页 SSH）
 CONFIG_PACKAGE_luci-app-ttyd=y
 # UPnP 自动端口转发（通用配置中为 n，此处覆盖，仅 PLUS 启用）
